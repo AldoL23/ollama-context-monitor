@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ollama Context Monitor</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0a0a0f;--card:#12121a;--border:#1e1e2e;
+  --text:#e0e0e0;--dim:#666;--green:#00e676;--yellow:#ffd600;--red:#ff1744;
+  --accent:#7c4dff;--cyan:#00e5ff;
+}
+body{background:var(--bg);color:var(--text);font-family:'SF Mono','Fira Code','Cascadia Code',monospace;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:20px}
+h1{font-size:1.4rem;font-weight:600;margin-bottom:24px;color:var(--accent);letter-spacing:1px}
+.container{max-width:900px;width:100%;display:flex;flex-direction:column;gap:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px}
+.card-title{font-size:.75rem;text-transform:uppercase;letter-spacing:2px;color:var(--dim);margin-bottom:12px}
+
+.status-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.model-name{font-size:1.1rem;font-weight:600;color:var(--text)}
+.context-len{font-size:.85rem;color:var(--dim)}
+.connected{display:flex;align-items:center;gap:6px;font-size:.75rem;color:var(--green)}
+.connected.disconnected{color:var(--red)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:pulse 2s infinite}
+.dot.off{background:var(--red);animation:none}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+.progress-wrapper{position:relative;margin:20px 0}
+.progress-bar{width:100%;height:40px;background:#1a1a2e;border-radius:20px;overflow:hidden;position:relative}
+.progress-fill{height:100%;border-radius:20px;transition:width .6s ease,background .6s ease;position:relative;min-width:2px}
+.progress-fill::after{content:'';position:absolute;top:0;left:0;right:0;bottom:0;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,.1) 50%,transparent 100%);animation:shimmer 2s infinite}
+@keyframes shimmer{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
+.progress-text{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:1.2rem;font-weight:700;text-shadow:0 0 10px rgba(0,0,0,.8)}
+.progress-markers{display:flex;justify-content:space-between;margin-top:8px;font-size:.65rem;color:var(--dim)}
+
+.tokens-row{display:flex;gap:12px;flex-wrap:wrap}
+.token-box{flex:1;min-width:110px;background:#1a1a2e;border-radius:8px;padding:12px;text-align:center}
+.token-value{font-size:1.4rem;font-weight:700;margin-bottom:4px}
+.token-label{font-size:.6rem;color:var(--dim);text-transform:uppercase;letter-spacing:1px}
+.token-sub{font-size:.65rem;color:var(--dim);margin-top:4px}
+
+.history-canvas{width:100%;height:200px;display:block}
+
+.alert-banner{background:rgba(255,23,68,.15);border:1px solid var(--red);border-radius:8px;padding:12px 16px;display:none;align-items:center;gap:10px;font-size:.85rem;color:var(--red);animation:alertPulse 1s infinite}
+.alert-banner.active{display:flex}
+@keyframes alertPulse{0%,100%{opacity:1}50%{opacity:.7}}
+
+.history-list{max-height:200px;overflow-y:auto;font-size:.75rem}
+.history-item{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)}
+.history-item:last-child{border-bottom:none}
+.h-model{color:var(--accent);min-width:120px}
+.h-tokens{color:var(--dim);min-width:100px;text-align:right}
+.h-pct{font-weight:600;min-width:60px;text-align:right}
+.h-reasoning{color:var(--yellow);font-size:.65rem;margin-left:4px}
+
+.empty-state{color:var(--dim);text-align:center;padding:40px;font-size:.85rem}
+</style>
+</head>
+<body>
+<h1>OLLAMA CONTEXT MONITOR</h1>
+<div class="container">
+  <div class="card" id="alertCard" style="display:none">
+    <div class="alert-banner active" id="alertBanner">
+      <span>⚠</span>
+      <span id="alertMsg">Context near limit — possible hallucination</span>
+    </div>
+  </div>
+
+  <div class="card" id="transparentCard" style="display:none;border-color:var(--green)">
+    <div style="display:flex;align-items:center;gap:10px;color:var(--green);font-size:.85rem">
+      <span style="font-size:1.2rem">🔌</span>
+      <span><strong>Transparent Mode active</strong> — All Ollama traffic (including <code>ollama run</code>) passes through the monitor. Bind: <code id="transparentBind">?</code></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="status-row">
+      <div>
+        <div class="model-name" id="modelName">Waiting for request…</div>
+        <div class="context-len" id="contextLen">—</div>
+        <div class="context-len" id="modelParams" style="margin-top:4px"></div>
+      </div>
+      <div class="connected disconnected" id="connStatus">
+        <div class="dot off" id="connDot"></div>
+        <span id="connText">Disconnected</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Accumulated Context Used</div>
+    <div class="progress-wrapper">
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill" style="width:0%;background:var(--green)"></div>
+        <div class="progress-text" id="progressText">0%</div>
+      </div>
+      <div class="progress-markers">
+        <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="tokens-row">
+    <div class="card token-box">
+      <div class="token-value" id="promptTokens">0</div>
+      <div class="token-label">Input Tokens</div>
+      <div class="token-sub" id="promptSub">Prompt + history</div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="responseTokens">0</div>
+      <div class="token-label">Output Tokens</div>
+      <div class="token-sub" id="respSub">Visible response</div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="reasoningTokens">0</div>
+      <div class="token-label">Reasoning Tokens</div>
+      <div class="token-sub" id="reasoningSub">&lt;think&gt; / &lt;thought&gt;</div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="totalTokens">0</div>
+      <div class="token-label">Turn Total</div>
+      <div class="token-sub" id="totalSub">Input + Output + Reasoning</div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="contextMax">—</div>
+      <div class="token-label">Max Context</div>
+    </div>
+  </div>
+
+  <div class="tokens-row">
+    <div class="card token-box">
+      <div class="token-value" id="accumRespTokens">0</div>
+      <div class="token-label">Accum. Response</div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="contextRemaining">—</div>
+      <div class="token-label">Context Remaining</div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="tpsValue">—</div>
+      <div class="token-label">Tokens/Sec</div>
+      <div class="token-sub" id="tpsSub"></div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="ttftValue">—</div>
+      <div class="token-label">TTFT</div>
+      <div class="token-sub">Time to first token</div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="runningTotal">0</div>
+      <div class="token-label">Total Used</div>
+      <div class="token-sub" id="runningTotalSub"></div>
+    </div>
+    <div class="card token-box">
+      <div class="token-value" id="turnValue">—</div>
+      <div class="token-label">Turn</div>
+    </div>
+  </div>
+
+
+
+  <div class="card">
+    <div class="card-title">History</div>
+    <canvas class="history-canvas" id="historyCanvas"></canvas>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Recent Requests</div>
+    <div class="history-list" id="historyList">
+      <div class="empty-state">No data yet — make a request to the proxy</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let historyData = [];
+let ws;
+const canvas = $('historyCanvas');
+const ctx = canvas.getContext('2d');
+
+function connect() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onopen = () => {
+    const connStatus = $('connStatus');
+    const connDot = $('connDot');
+    const connText = $('connText');
+    if (connStatus) connStatus.classList.remove('disconnected');
+    if (connDot) connDot.classList.remove('off');
+    if (connText) connText.textContent = 'Connected';
+  };
+  ws.onclose = () => {
+    const connStatus = $('connStatus');
+    const connDot = $('connDot');
+    const connText = $('connText');
+    if (connStatus) connStatus.classList.add('disconnected');
+    if (connDot) connDot.classList.add('off');
+    if (connText) connText.textContent = 'Reconnecting…';
+    setTimeout(connect, 2000);
+  };
+  ws.onerror = () => {
+    ws.close();
+  };
+  ws.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    if (data.type === 'history') {
+      historyData = data.data || [];
+      if (historyData.length > 0) {
+        updateUI(historyData[historyData.length - 1]);
+      }
+    } else if (data.type === 'update') {
+      updateUI(data);
+    }
+    drawHistory();
+    renderHistoryList();
+  };
+}
+
+function fmtMs(ms) {
+  if (!ms || ms <= 0) return '—';
+  if (ms < 1000) return ms + 'ms';
+  return (ms / 1000).toFixed(2) + 's';
+}
+
+function fmtDuration(ms) {
+  if (!ms) return '';
+  const sec = Math.floor(ms / 1000);
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function updateUI(d) {
+  try {
+    const pct = d.usage_percent ?? 0;
+    const rpct = d.running_percent ?? 0;
+    const fill = $('progressFill');
+    const text = $('progressText');
+    if (fill) fill.style.width = Math.max(pct, 0.4) + '%';
+    if (text) text.textContent = pct.toFixed(2) + '%';
+
+    if (fill) {
+      if (pct < 60) fill.style.background = 'var(--green)';
+      else if (pct < 85) fill.style.background = 'linear-gradient(90deg,var(--green),var(--yellow))';
+      else fill.style.background = 'linear-gradient(90deg,var(--yellow),var(--red))';
+    }
+
+    const alertCard = $('alertCard');
+    const alertMsg = $('alertMsg');
+    if (pct >= (d.threshold || 85)) {
+      if (alertCard) alertCard.style.display = 'block';
+      if (alertMsg) alertMsg.textContent = `⚠ Alert: context at ${pct.toFixed(1)}% — possible hallucination`;
+    } else {
+      if (alertCard) alertCard.style.display = 'none';
+    }
+    if (text) text.style.color = '#fff';
+
+    const modelName = $('modelName');
+    if (modelName) modelName.textContent = d.model || '—';
+
+    let info = `Context: ${(d.context_length ?? 0).toLocaleString()} tokens`;
+    if (d.turn_number) info += ` · Turn ${d.turn_number}`;
+    if (d.duration_ms && d.turn_number > 1) {
+      info += ` · ${fmtDuration(d.duration_ms)}`;
+    }
+    if (d.reasoning_detected) info += ' · 🧠 Reasoning';
+    const contextLen = $('contextLen');
+    if (contextLen) contextLen.textContent = info;
+
+    const params = [];
+    if (d.temperature > 0) params.push(`Temp: ${d.temperature}`);
+    if (d.quantization) params.push(`Quant: ${d.quantization}`);
+    const modelParams = $('modelParams');
+    if (modelParams) modelParams.textContent = params.join(' · ') || '';
+
+    const reasoningTokens = d.reasoning_tokens ?? 0;
+    const responseTokens = d.response_tokens ?? 0;
+    const promptTokens = d.prompt_tokens ?? 0;
+    const totalTokens = d.total_tokens ?? (promptTokens + responseTokens + reasoningTokens);
+
+    const setText = (id, value) => {
+      const el = $(id);
+      if (el) el.textContent = value;
+    };
+
+    setText('promptTokens', promptTokens.toLocaleString());
+    setText('promptSub', 'Prompt + history');
+    setText('responseTokens', responseTokens.toLocaleString());
+    setText('respSub', `${d.tokens_per_second?.toFixed(1) ?? '—'} tok/s`);
+    setText('reasoningTokens', reasoningTokens.toLocaleString());
+    setText('reasoningSub', d.reasoning_detected ? 'Reasoning detected' : 'No reasoning');
+    setText('totalTokens', totalTokens.toLocaleString());
+    setText('totalSub', `${promptTokens.toLocaleString()} + ${responseTokens.toLocaleString()} + ${reasoningTokens.toLocaleString()}`);
+    setText('accumRespTokens', (d.accum_response_tokens ?? 0).toLocaleString());
+    setText('contextMax', d.context_length ? d.context_length.toLocaleString() : '—');
+    setText('contextRemaining', (d.context_remaining ?? ((d.context_length ?? 0) - (d.running_total ?? 0))).toLocaleString());
+    setText('tpsValue', d.tokens_per_second ? d.tokens_per_second.toFixed(1) : '—');
+    setText('tpsSub', '');
+    setText('ttftValue', d.time_to_first_ms ? fmtMs(d.time_to_first_ms) : '—');
+    setText('runningTotal', (d.running_total ?? 0).toLocaleString());
+    setText('runningTotalSub', `${(d.running_percent ?? 0).toFixed(2)}% of ${d.context_length?.toLocaleString() ?? '—'}`);
+    setText('turnValue', d.turn_number ? `#${d.turn_number}` : '—');
+
+    const last = historyData[historyData.length - 1];
+    if (!last || last.timestamp !== d.timestamp) {
+      historyData.push({
+        usage_percent: d.usage_percent,
+        running_percent: d.running_percent,
+        timestamp: d.timestamp,
+        model: d.model,
+        prompt_tokens: d.prompt_tokens,
+        response_tokens: d.response_tokens,
+        tokens_per_second: d.tokens_per_second,
+        reasoning_detected: d.reasoning_detected,
+        turn_number: d.turn_number,
+      });
+      if (historyData.length > 100) historyData.shift();
+    }
+  } catch (err) {
+    console.error('[context-monitor] updateUI error:', err);
+  }
+}
+
+function drawHistory() {
+  const w = canvas.width = canvas.offsetWidth * 2;
+  const h = canvas.height = canvas.offsetHeight * 2;
+  ctx.scale(2, 2);
+  const dw = canvas.offsetWidth;
+  const dh = canvas.offsetHeight;
+  ctx.clearRect(0, 0, dw, dh);
+
+  if (historyData.length < 2) {
+    ctx.fillStyle = '#444';
+    ctx.font = '12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Waiting for data…', dw / 2, dh / 2);
+    return;
+  }
+
+  const pad = 30;
+  const gw = dw - pad * 2;
+  const gh = dh - pad * 2;
+
+  ctx.strokeStyle = '#1e1e2e';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad + gh - (gh * i / 4);
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(pad + gw, y); ctx.stroke();
+    ctx.fillStyle = '#666'; ctx.font = '9px monospace'; ctx.textAlign = 'right';
+    ctx.fillText((i * 25) + '%', pad - 4, y + 3);
+  }
+
+  const n = historyData.length;
+  const step = gw / Math.max(n - 1, 1);
+
+  ctx.beginPath();
+  ctx.moveTo(pad, pad + gh - (gh * historyData[0].usage_percent / 100));
+  for (let i = 1; i < n; i++) {
+    const x = pad + i * step;
+    const y = pad + gh - (gh * historyData[i].usage_percent / 100);
+    ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = 'var(--accent)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const grad = ctx.createLinearGradient(0, pad, 0, pad + gh);
+  grad.addColorStop(0, 'rgba(124,77,255,.3)');
+  grad.addColorStop(1, 'rgba(124,77,255,0)');
+
+  ctx.lineTo(pad + (n - 1) * step, pad + gh);
+  ctx.lineTo(pad, pad + gh);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  for (let i = 0; i < n; i++) {
+    const x = pad + i * step;
+    const y = pad + gh - (gh * historyData[i].usage_percent / 100);
+    const pct = historyData[i].usage_percent;
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = pct >= 85 ? 'var(--red)' : pct >= 60 ? 'var(--yellow)' : 'var(--green)';
+    ctx.fill();
+    if (historyData[i].reasoning_detected) {
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'var(--yellow)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+
+  if (n > 0) {
+    const lastX = pad + (n - 1) * step;
+    const lastY = pad + gh - (gh * historyData[n - 1].usage_percent / 100);
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.beginPath();
+    const lp = historyData[n - 1].usage_percent;
+    ctx.arc(lastX, lastY, 3, 0, Math.PI * 2);
+    ctx.fillStyle = lp >= 85 ? 'var(--red)' : lp >= 60 ? 'var(--yellow)' : 'var(--green)';
+    ctx.fill();
+  }
+}
+
+function renderHistoryList() {
+  const list = $('historyList');
+  if (historyData.length === 0) return;
+  list.innerHTML = '';
+  const items = [...historyData].reverse().slice(0, 30);
+  items.forEach(d => {
+    const pct = d.usage_percent.toFixed(1);
+    const rpct = d.running_percent ? d.running_percent.toFixed(1) : '?';
+    const color = d.usage_percent >= 85 ? 'var(--red)' : d.usage_percent >= 60 ? 'var(--yellow)' : 'var(--green)';
+    const reasoning = d.reasoning_detected ? '<span class="h-reasoning">🧠</span>' : '';
+    const reasoningTokens = d.reasoning_tokens ?? 0;
+    const totalTokens = d.total_tokens ?? (d.prompt_tokens + d.response_tokens + reasoningTokens);
+    const tps = d.tokens_per_second ? `${d.tokens_per_second.toFixed(1)}t/s` : '';
+    list.innerHTML += `<div class="history-item">
+      <span class="h-model">${d.model}${reasoning}</span>
+      <span class="h-tokens">${d.prompt_tokens}↔${d.response_tokens}+${reasoningTokens}=${totalTokens} <small style="color:var(--dim)">${tps}</small></span>
+      <span class="h-pct" style="color:${color}">${pct}%<small style="color:var(--dim)"> / ${rpct}%</small></span>
+    </div>`;
+  });
+}
+
+function fetchStatus() {
+  fetch('/api/status')
+    .then(r => r.json())
+    .then(status => {
+      if (status.model) {
+        const modelName = $('modelName');
+        const contextLen = $('contextLen');
+        const contextMax = $('contextMax');
+        if (modelName) modelName.textContent = status.model;
+        if (contextLen) contextLen.textContent = `Context: ${(status.context_length ?? 0).toLocaleString()} tokens`;
+        if (contextMax) contextMax.textContent = status.context_length ? status.context_length.toLocaleString() : '—';
+      }
+      if (status.latest) {
+        updateUI(status.latest);
+      }
+    })
+    .catch(() => {});
+}
+
+window.addEventListener('resize', drawHistory);
+
+// Detect transparent mode on load
+fetch('/api/mode').then(r => r.json()).then(m => {
+  if (m.transparent) {
+    $('transparentCard').style.display = 'block';
+    $('transparentBind').textContent = m.bind;
+  }
+}).catch(() => {});
+
+fetchStatus();
+setInterval(fetchStatus, 5000);
+connect();
+</script>
+</body>
+</html>

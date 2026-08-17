@@ -1,0 +1,125 @@
+version: 2
+
+before:
+  hooks:
+    - go mod tidy
+    - go test ./...
+
+builds:
+  - id: ollama-context-monitor
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.CommitDate}}
+    flags:
+      - -trimpath
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+universal_binaries:
+  - id: ollama-context-monitor
+    replace: true
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_universal"
+    goos:
+      - darwin
+
+archives:
+  - id: binaries
+    format: tar.gz
+    format_overrides:
+      - goos: windows
+        format: zip
+    wrap_in_directory: true
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+    files:
+      - start-proxy.sh
+      - start-transparent.sh
+      - start-proxy.bat
+      - openwebui-plugin/*
+      - README.md
+      - LICENSE
+      - CHANGELOG.md
+
+source:
+  enabled: true
+  name_template: "{{ .ProjectName }}_{{ .Version }}_source"
+  format: tar.gz
+
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+
+# To enable checksum signing, set GPG_FINGERPRINT in your CI secrets.
+# signs:
+#   - artifacts: checksum
+#     cmd: gpg
+#     args:
+#       - "--batch"
+#       - "--local-user"
+#       - "{{ .Env.GPG_FINGERPRINT }}"
+#       - "--output"
+#       - "${signature}"
+#       - "--detach-sign"
+#       - "${artifact}"
+
+# To enable SBOM generation, install syft (https://github.com/anchore/syft).
+# sboms:
+#   - artifacts: archive
+#     cmd: syft
+#     args:
+#       - "${artifact}"
+#       - "--output"
+#       - "spdx-json=${document}"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "^ci:"
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([\w\-\.]+\))??[!]?\s*:\s*.+$'
+      order: 0
+    - title: "Bug fixes"
+      regexp: '^.*?fix(\([\w\-\.]+\))??[!]?\s*:\s*.+$'
+      order: 1
+    - title: "Security"
+      regexp: '^.*?sec(\([\w\-\.]+\))??[!]?\s*:\s*.+$'
+      order: 2
+    - title: Others
+      order: 999
+
+release:
+  github:
+    owner: alycan
+    name: ollama-context-monitor
+  draft: false
+  prerelease: auto
+  name_template: "{{ .ProjectName }} {{ .Version }}"
+  footer: |
+    **Full Changelog**: https://github.com/alycan/ollama-context-monitor/compare/{{ .PreviousTag }}...{{ .Tag }}
+
+    ## Verify
+
+    Download the `checksums.txt` file and verify the artifacts:
+
+    ```bash
+    sha256sum -c checksums.txt
+    ```
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
