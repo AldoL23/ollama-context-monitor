@@ -2,11 +2,11 @@ package dashboard
 
 import (
 	"context"
+	"github.com/AldoL23/ollama-context-monitor/internal/auth"
+	"github.com/AldoL23/ollama-context-monitor/monitor"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"github.com/AldoL23/ollama-context-monitor/internal/auth"
-	"github.com/AldoL23/ollama-context-monitor/monitor"
 	"strings"
 	"testing"
 	"time"

@@ -1,10 +1,10 @@
 package proxy
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"github.com/AldoL23/ollama-context-monitor/internal/auth"
 	"github.com/AldoL23/ollama-context-monitor/monitor"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )

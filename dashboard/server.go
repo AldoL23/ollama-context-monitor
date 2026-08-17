@@ -4,11 +4,11 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"log/slog"
-	"net/http"
 	"github.com/AldoL23/ollama-context-monitor/internal/auth"
 	"github.com/AldoL23/ollama-context-monitor/internal/config"
 	"github.com/AldoL23/ollama-context-monitor/monitor"
+	"log/slog"
+	"net/http"
 	"os"
 	"sync"
 
