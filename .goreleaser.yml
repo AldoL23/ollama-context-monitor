@@ -25,11 +25,10 @@ builds:
         goarch: arm64
 
 universal_binaries:
-  - id: ollama-context-monitor
+  - ids:
+      - ollama-context-monitor
     replace: true
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_universal"
-    goos:
-      - darwin
+    name_template: "{{ .ProjectName }}_{{ .Version }}_darwin_universal"
 
 archives:
   - id: binaries
@@ -105,13 +104,13 @@ changelog:
 
 release:
   github:
-    owner: alycan
+    owner: AldoL23
     name: ollama-context-monitor
   draft: false
   prerelease: auto
   name_template: "{{ .ProjectName }} {{ .Version }}"
   footer: |
-    **Full Changelog**: https://github.com/alycan/ollama-context-monitor/compare/{{ .PreviousTag }}...{{ .Tag }}
+    **Full Changelog**: https://github.com/AldoL23/ollama-context-monitor/compare/{{ .PreviousTag }}...{{ .Tag }}
 
     ## Verify
 
